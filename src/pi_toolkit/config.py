@@ -63,3 +63,10 @@ def load_quickbooks_settings(env_file: Path | None = DEFAULT_ENV_FILE) -> QuickB
         environment=environment,
         token_path=token_path,
     )
+
+
+def database_path(env_file: Path | None = DEFAULT_ENV_FILE) -> Path:
+    if env_file is not None:
+        load_dotenv(env_file)
+    path = Path(os.getenv("DATABASE_PATH", "data/cases.db"))
+    return path if path.is_absolute() else PROJECT_ROOT / path
