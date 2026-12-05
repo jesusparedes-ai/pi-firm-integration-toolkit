@@ -100,8 +100,21 @@ def test_invalid_stage_is_rejected_by_schema(db_path):
     assert is_error
 
 
+def test_get_case_schema_explains_case_number_format(db_path):
+    tools = {t.name: t for t in list_tools(create_server(db_path))}
+    assert "search_cases" in tools["get_case"].description
+    prop = tools["get_case"].input_schema["properties"]["case_number"]
+    assert "PI-2025-0012" in prop["description"]
+    assert "pattern" in prop
+
+
+def test_client_name_instead_of_case_number_is_rejected(db_path):
+    is_error, _ = call(create_server(db_path), "get_case", {"case_number": "Maria Lopez"})
+    assert is_error
+
+
 def test_unknown_case_returns_helpful_error(db_path):
-    is_error, message = call(create_server(db_path), "get_case", {"case_number": "PI-0-0"})
+    is_error, message = call(create_server(db_path), "get_case", {"case_number": "PI-0000-9999"})
     assert is_error
     assert "search_cases" in message
 

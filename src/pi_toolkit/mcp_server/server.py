@@ -14,11 +14,12 @@ import sys
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from pi_toolkit import db
 from pi_toolkit.config import database_path
@@ -46,6 +47,14 @@ CaseType = Literal[
     "premises_liability",
     "dog_bite",
     "medical_malpractice",
+]
+
+CaseNumber = Annotated[
+    str,
+    Field(
+        description="Case number like PI-2025-0012 (not a client name).",
+        pattern=r"^[Pp][Ii]-\d{4}-\d{4}$",
+    ),
 ]
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -100,9 +109,11 @@ def create_server(
             return db.search_cases(conn, query, stage, case_type, _clamp(limit, 1, 100))
 
     @server.tool(annotations=READ_ONLY)
-    def get_case(case_number: str) -> dict:
+    def get_case(case_number: CaseNumber) -> dict:
         """Full details of one case: client, case type, stage, incident date, statute of
-        limitations, insurer and policy limit, plus its deadlines and tasks."""
+        limitations, insurer and policy limit, plus its deadlines and tasks.
+        Requires the case number. If you only have the client's name, call search_cases
+        first to find it."""
         with closing(db.connect(db_path)) as conn:
             try:
                 return db.get_case(conn, case_number.strip().upper())
@@ -118,12 +129,13 @@ def create_server(
 
     @server.tool(annotations=WRITE)
     def create_task(
-        case_number: str,
+        case_number: CaseNumber,
         title: str,
         due_date: str | None = None,
         assigned_to: str | None = None,
     ) -> dict:
-        """Create a follow-up task on a case. due_date must be YYYY-MM-DD.
+        """Create a follow-up task on a case (use search_cases first if you only have the
+        client's name). due_date must be YYYY-MM-DD.
         Confirm with the user before creating tasks they did not explicitly ask for."""
         if not title.strip():
             raise ToolError("Task title cannot be empty.")
