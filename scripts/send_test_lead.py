@@ -50,7 +50,10 @@ def main() -> None:
         "X-Timestamp": timestamp,
         "X-Signature": compute_signature(secret, timestamp, body),
     }
-    response = httpx.post(URL, content=body, headers=headers, timeout=60)
+    try:
+        response = httpx.post(URL, content=body, headers=headers, timeout=60)
+    except httpx.ConnectError:
+        raise SystemExit(f"No server at {URL}. Start it first with: uv run pi-intake") from None
     print(f"lead_id={args.lead_id} -> HTTP {response.status_code}")
     print(json.dumps(response.json(), indent=2))
 

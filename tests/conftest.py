@@ -7,6 +7,12 @@ from pi_toolkit.config import QuickBooksSettings
 from pi_toolkit.quickbooks.token_store import TokenSet, TokenStore
 
 
+@pytest.fixture(autouse=True)
+def no_real_alerts(monkeypatch):
+    """Tests must never post to the real Slack channel, even if .env was loaded."""
+    monkeypatch.delenv("SLACK_WEBHOOK_URL", raising=False)
+
+
 @pytest.fixture
 def settings(tmp_path):
     return QuickBooksSettings(

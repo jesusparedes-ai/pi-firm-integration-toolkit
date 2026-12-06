@@ -23,6 +23,7 @@ from pydantic import Field
 
 from pi_toolkit import db
 from pi_toolkit.config import database_path
+from pi_toolkit.logging_setup import configure_logging
 from pi_toolkit.quickbooks.client import QuickBooksClient, QuickBooksError, build_client
 from pi_toolkit.quickbooks.oauth import OAuthError, ReauthorizationRequired
 
@@ -169,10 +170,8 @@ def create_server(
 
 
 def main() -> None:
-    logging.basicConfig(  # stderr only: stdout belongs to the MCP protocol
-        stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
-    )
-    path = database_path()
+    path = database_path()  # also loads .env
+    configure_logging()  # JSON to stderr only: stdout belongs to the MCP protocol
     if not path.exists():
         logger.error("Database not found at %s. Run: uv run python scripts/seed_db.py", path)
         sys.exit(1)

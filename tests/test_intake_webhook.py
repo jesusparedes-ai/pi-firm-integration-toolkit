@@ -63,14 +63,31 @@ class FakeQuickBooks:
         return self.customers.get(display_name)
 
 
+class FakeAlerter:
+    def __init__(self):
+        self.alerts: list[dict] = []
+
+    def send(self, title, details, action=None):
+        self.alerts.append({"title": title, "details": details, "action": action})
+        return True
+
+
+@pytest.fixture
+def alerter():
+    return FakeAlerter()
+
+
 @pytest.fixture
 def fake_qb():
     return FakeQuickBooks()
 
 
 @pytest.fixture
-def client(db_path, fake_qb):
-    return TestClient(create_app(db_path, SECRET, qb_client_factory=lambda: fake_qb, sleep=no_wait))
+def client(db_path, fake_qb, alerter):
+    app = create_app(
+        db_path, SECRET, qb_client_factory=lambda: fake_qb, sleep=no_wait, alerter=alerter
+    )
+    return TestClient(app)
 
 
 def no_wait(seconds):
@@ -320,3 +337,50 @@ def test_quickbooks_not_configured_keeps_the_case(db_path):
     response = post_lead(client, lead_payload())
     assert response.status_code == 201
     assert response.json()["quickbooks"] == "pending"
+
+
+# --- Alerts ----------------------------------------------------------------------------
+
+
+def test_quickbooks_down_sends_alert_without_personal_data(db_path, alerter):
+    fake = FakeQuickBooks(failures=[QuickBooksError("HTTP 503", 503)] * 10)
+    app = create_app(
+        db_path, SECRET, qb_client_factory=lambda: fake, sleep=no_wait, alerter=alerter
+    )
+
+    body = post_lead(TestClient(app), lead_payload()).json()
+
+    [alert] = alerter.alerts
+    assert alert["details"]["case"] == body["case_number"]
+    assert "503" in alert["details"]["error"]
+    text = json.dumps(alert)
+    assert "Carmen" not in text and "carmen.delgado" not in text  # no client PII in Slack
+
+
+def test_reauthorization_alert_says_how_to_fix_it(db_path, alerter):
+    def no_tokens():
+        from pi_toolkit.quickbooks.oauth import ReauthorizationRequired
+
+        raise ReauthorizationRequired("Refresh token expired")
+
+    app = create_app(db_path, SECRET, qb_client_factory=no_tokens, sleep=no_wait, alerter=alerter)
+    post_lead(TestClient(app), lead_payload())
+
+    assert "qb_authorize" in alerter.alerts[0]["action"]
+
+
+def test_successful_lead_sends_no_alert(client, alerter):
+    post_lead(client, lead_payload())
+    assert alerter.alerts == []
+
+
+def test_unexpected_bug_returns_500_and_alerts(db_path, alerter):
+    def buggy_factory():
+        raise ZeroDivisionError("a real bug")
+
+    app = create_app(db_path, SECRET, qb_client_factory=buggy_factory, alerter=alerter)
+    response = post_lead(TestClient(app, raise_server_exceptions=False), lead_payload())
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Internal error"}  # no internals leaked
+    assert alerter.alerts[0]["details"]["error"] == "ZeroDivisionError"
