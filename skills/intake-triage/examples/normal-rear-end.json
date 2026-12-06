@@ -1,0 +1,11 @@
+{
+  "lead_id": "LD-DEMO-NORMAL",
+  "first_name": "Andrea",
+  "last_name": "Kim",
+  "email": "andrea.kim@example.com",
+  "phone": "(818) 555-0163",
+  "case_type": "auto_accident",
+  "incident_date": "2026-11-28",
+  "description": "Rear-ended at a stoplight in Glendale. Neck and back pain, went to urgent care the next day, chiropractor twice a week. The other driver's insurance already called me.",
+  "source": "website"
+}

@@ -1,0 +1,10 @@
+{
+  "lead_id": "LD-DEMO-REVIEW",
+  "first_name": "Gary",
+  "last_name": "Walsh",
+  "email": "gary.walsh@example.com",
+  "case_type": "slip_and_fall",
+  "incident_date": "2024-03-15",
+  "description": "Slipped on a wet floor at a grocery store and hurt my wrist. I talked to another lawyer back then but never signed anything. It still hurts sometimes.",
+  "source": "website"
+}

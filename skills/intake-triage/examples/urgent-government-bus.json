@@ -1,0 +1,11 @@
+{
+  "lead_id": "LD-DEMO-URGENT",
+  "first_name": "Luis",
+  "last_name": "Mendoza",
+  "email": "luis.mendoza@example.com",
+  "phone": "(323) 555-0177",
+  "case_type": "pedestrian",
+  "incident_date": "2026-07-10",
+  "description": "I was hit by a city bus (Metro) while crossing at a crosswalk downtown. Ambulance took me to the ER, I had surgery on my left leg and was in the hospital 4 days. Still in physical therapy. A friend who is an attorney told me to call you.",
+  "source": "referral"
+}
