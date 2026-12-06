@@ -28,6 +28,11 @@ not check for duplicates.
 The user pastes the lead (JSON from the intake webhook, a form, or free text) or gives a
 case number in the `intake` stage. If they give a case number, call `get_case`.
 
+Leads normally enter the system through the intake webhook, which creates the case. If
+the lead has no case yet, you can still triage it, but tasks need a case number: tell the
+user to submit the lead through the webhook first (locally:
+`uv run python scripts/send_test_lead.py --file <lead.json>`).
+
 ### 2. Check for duplicates
 Call `search_cases` with the client's last name and with their email. If a matching case
 exists, say so first and show its case number and stage. Don't create anything new.
@@ -56,7 +61,7 @@ Use exactly one of: `auto_accident`, `motorcycle_accident`, `truck_accident`,
 |---|---|
 | Most personal injury types | 2 years from the incident |
 | Medical malpractice | 1 year from discovery, 3 years max from injury (use 1 year from the incident if discovery is unknown) |
-| **Government entity involved** | **Government claim within 6 months** of the incident, before any lawsuit |
+| **Government entity involved** | **Government claim within 6 months** of the incident, before any lawsuit. The lawsuit deadline then depends on the entity's response: do not give a 2-year date, say an attorney must determine it |
 | Client is a minor | Usually paused until age 18: flag it for an attorney |
 
 Always compute the actual date and the days left from today. Always say this is an

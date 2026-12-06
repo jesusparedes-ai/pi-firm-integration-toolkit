@@ -12,6 +12,7 @@ import argparse
 import json
 import time
 import uuid
+from pathlib import Path
 
 import httpx
 
@@ -26,6 +27,7 @@ def main() -> None:
     parser.add_argument("--lead-id", default=f"LD-{uuid.uuid4().hex[:8]}")
     parser.add_argument("--bad-signature", action="store_true")
     parser.add_argument("--invalid", action="store_true", help="send a lead without email")
+    parser.add_argument("--file", type=Path, help="send this lead JSON file instead")
     args = parser.parse_args()
 
     lead = {
@@ -39,6 +41,9 @@ def main() -> None:
         "description": "Rear-ended at a red light on Wilshire Blvd. Neck pain, urgent care.",
         "source": "website",
     }
+    if args.file:
+        lead = json.loads(args.file.read_text())
+        args.lead_id = lead["lead_id"]
     if args.invalid:
         del lead["email"]
 
