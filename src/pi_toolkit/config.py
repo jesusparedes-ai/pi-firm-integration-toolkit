@@ -70,3 +70,12 @@ def database_path(env_file: Path | None = DEFAULT_ENV_FILE) -> Path:
         load_dotenv(env_file)
     path = Path(os.getenv("DATABASE_PATH", "data/cases.db"))
     return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def webhook_secret(env_file: Path | None = DEFAULT_ENV_FILE) -> str:
+    if env_file is not None:
+        load_dotenv(env_file)
+    secret = _require("WEBHOOK_SECRET")
+    if len(secret) < 32:
+        raise ConfigError("WEBHOOK_SECRET must be at least 32 characters.")
+    return secret
