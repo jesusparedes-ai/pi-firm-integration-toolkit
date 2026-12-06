@@ -4,6 +4,8 @@
 
 Integration toolkit for a personal injury (PI) law firm, built as a portfolio project. It connects a lead intake webhook, a case database, **QuickBooks Online** and **Claude** into one workflow, with the reliability features a production integration needs: OAuth 2.0 with automatic token refresh, signed and idempotent webhooks, retries with backoff, structured logging and Slack alerts.
 
+Companion project: [PI Deadline Digest](https://github.com/jesusparedes-ai/pi-deadline-digest) (TypeScript: Claude API summaries delivered through Microsoft 365).
+
 > **All data is fictional.** No real client data or credentials are used. QuickBooks runs against an Intuit **sandbox** company. Statute-of-limitations rules are simplified examples, **not legal advice**.
 
 ## What's inside
