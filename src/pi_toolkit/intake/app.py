@@ -5,6 +5,7 @@ then validate the JSON, then do the work.
 
 Status codes tell the sender what to do:
   201 created / 200 duplicate -> done, don't resend
+      ("quickbooks": "pending" means the case is saved but QuickBooks failed)
   401 bad signature / 422 invalid data -> resending the same thing won't help
   5xx -> our problem; the sender should retry later (safe, because we're idempotent)
 """
@@ -12,28 +13,60 @@ Status codes tell the sender what to do:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from pi_toolkit import db
+from pi_toolkit.config import ConfigError
 from pi_toolkit.intake.models import Lead
-from pi_toolkit.intake.service import IntakeResult, create_case_from_lead
+from pi_toolkit.intake.service import (
+    IntakeResult,
+    create_case_from_lead,
+    sync_customer_to_quickbooks,
+)
 from pi_toolkit.intake.signature import InvalidSignature, verify_signature
+from pi_toolkit.quickbooks.client import QuickBooksClient, QuickBooksError, build_client
+from pi_toolkit.quickbooks.oauth import OAuthError
+
+# Failures we expect from an external system. Anything else is a bug and should surface.
+QUICKBOOKS_FAILURES = (QuickBooksError, OAuthError, httpx.HTTPError, ConfigError)
 
 logger = logging.getLogger("pi_toolkit.intake")
 
 
-def create_app(db_path: Path, secret: str) -> FastAPI:
+def create_app(
+    db_path: Path,
+    secret: str,
+    qb_client_factory: Callable[[], QuickBooksClient] = build_client,
+    sleep: Callable[[float], None] | None = None,
+) -> FastAPI:
     app = FastAPI(title="PI intake webhook")
+    qb_client: QuickBooksClient | None = None
 
-    def process(lead: Lead) -> IntakeResult:
+    def sync_quickbooks(conn, case_number: str) -> str:
+        nonlocal qb_client
+        try:
+            if qb_client is None:
+                qb_client = qb_client_factory()
+            sync_customer_to_quickbooks(conn, case_number, qb_client, sleep=sleep)
+            return "synced"
+        except QUICKBOOKS_FAILURES as e:
+            # The case is already saved, so the lead is safe. QuickBooks stays pending:
+            # resending the same lead retries it.
+            logger.error("QuickBooks sync failed for %s: %s", case_number, e)
+            return "pending"
+
+    def process(lead: Lead) -> tuple[IntakeResult, str]:
         with closing(db.connect(db_path)) as conn:
-            return create_case_from_lead(conn, lead)
+            result = create_case_from_lead(conn, lead)
+            return result, sync_quickbooks(conn, result.case_number)
 
     @app.get("/health")
     def health() -> dict:
@@ -62,12 +95,22 @@ def create_app(db_path: Path, secret: str) -> FastAPI:
             return JSONResponse(status_code=422, content={"detail": errors})
 
         # SQLite calls are blocking: run them in a thread so the server stays responsive.
-        result = await run_in_threadpool(process, lead)
+        result, qb_status = await run_in_threadpool(process, lead)
         status = "created" if result.created else "duplicate"
-        logger.info("Lead %s -> case %s (%s)", lead.lead_id, result.case_number, status)
+        logger.info(
+            "Lead %s -> case %s (%s, quickbooks %s)",
+            lead.lead_id,
+            result.case_number,
+            status,
+            qb_status,
+        )
         return JSONResponse(
             status_code=201 if result.created else 200,
-            content={"status": status, "case_number": result.case_number},
+            content={
+                "status": status,
+                "case_number": result.case_number,
+                "quickbooks": qb_status,
+            },
         )
 
     return app

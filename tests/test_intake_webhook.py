@@ -14,6 +14,7 @@ from pi_toolkit.intake.app import create_app
 from pi_toolkit.intake.models import Lead
 from pi_toolkit.intake.service import create_case_from_lead
 from pi_toolkit.intake.signature import InvalidSignature, compute_signature, verify_signature
+from pi_toolkit.quickbooks.client import DuplicateCustomerError, QuickBooksError
 
 SECRET = "test-secret-" + "x" * 32
 
@@ -40,9 +41,40 @@ def db_path(tmp_path):
     return path
 
 
+class FakeQuickBooks:
+    """In-memory QuickBooks. `failures` are raised (in order) before calls succeed."""
+
+    def __init__(self, failures=()):
+        self.failures = list(failures)
+        self.customers: dict[str, dict] = {}
+        self.create_calls = 0
+
+    def create_customer(self, display_name, email=None, phone=None):
+        self.create_calls += 1
+        if self.failures:
+            raise self.failures.pop(0)
+        if display_name in self.customers:
+            raise DuplicateCustomerError("Duplicate Name Exists Error", 400, "6240")
+        customer = {"id": str(100 + len(self.customers)), "display_name": display_name}
+        self.customers[display_name] = customer
+        return customer
+
+    def find_customer_by_name(self, display_name):
+        return self.customers.get(display_name)
+
+
 @pytest.fixture
-def client(db_path):
-    return TestClient(create_app(db_path, SECRET))
+def fake_qb():
+    return FakeQuickBooks()
+
+
+@pytest.fixture
+def client(db_path, fake_qb):
+    return TestClient(create_app(db_path, SECRET, qb_client_factory=lambda: fake_qb, sleep=no_wait))
+
+
+def no_wait(seconds):
+    pass
 
 
 def post_lead(client, payload, secret=SECRET, timestamp=None):
@@ -148,7 +180,8 @@ def test_same_lead_twice_creates_one_case(client, db_path):
 
     assert first.status_code == 201
     assert second.status_code == 200
-    assert second.json() == {"status": "duplicate", "case_number": first.json()["case_number"]}
+    assert second.json()["status"] == "duplicate"
+    assert second.json()["case_number"] == first.json()["case_number"]
     assert count_cases(db_path) == 1
 
 
@@ -184,3 +217,106 @@ def test_concurrent_duplicates_create_one_case(db_path):
 
 def test_health(client):
     assert client.get("/health").json() == {"status": "ok"}
+
+
+# --- QuickBooks sync -------------------------------------------------------------------
+
+
+def qb_id_of(db_path, case_number):
+    conn = db.connect(db_path)
+    try:
+        return db.get_case(conn, case_number)["qb_customer_id"]
+    finally:
+        conn.close()
+
+
+def test_new_lead_creates_quickbooks_customer_named_after_case(client, db_path, fake_qb):
+    body = post_lead(client, lead_payload()).json()
+
+    assert body["quickbooks"] == "synced"
+    expected_name = f"Carmen Delgado ({body['case_number']})"
+    assert expected_name in fake_qb.customers
+    assert qb_id_of(db_path, body["case_number"]) == fake_qb.customers[expected_name]["id"]
+
+
+def test_duplicate_lead_does_not_create_a_second_customer(client, fake_qb):
+    post_lead(client, lead_payload())
+    post_lead(client, lead_payload())
+    assert fake_qb.create_calls == 1
+    assert len(fake_qb.customers) == 1
+
+
+def test_transient_quickbooks_errors_are_retried(db_path):
+    fake = FakeQuickBooks(failures=[QuickBooksError("503", 503), QuickBooksError("503", 503)])
+    waits = []
+    client = TestClient(
+        create_app(db_path, SECRET, qb_client_factory=lambda: fake, sleep=waits.append)
+    )
+
+    body = post_lead(client, lead_payload()).json()
+
+    assert body["quickbooks"] == "synced"
+    assert fake.create_calls == 3
+    assert len(waits) == 2
+
+
+def test_quickbooks_down_keeps_the_case_and_marks_pending(db_path):
+    fake = FakeQuickBooks(failures=[QuickBooksError("503", 503)] * 10)
+    client = TestClient(create_app(db_path, SECRET, qb_client_factory=lambda: fake, sleep=no_wait))
+
+    response = post_lead(client, lead_payload())
+
+    assert response.status_code == 201  # the lead is safe
+    assert response.json()["quickbooks"] == "pending"
+    assert fake.create_calls == 4  # gave up after 4 attempts
+    assert qb_id_of(db_path, response.json()["case_number"]) is None
+
+
+def test_resending_a_pending_lead_retries_quickbooks(db_path):
+    fake = FakeQuickBooks(failures=[QuickBooksError("503", 503)] * 4)
+    client = TestClient(create_app(db_path, SECRET, qb_client_factory=lambda: fake, sleep=no_wait))
+
+    first = post_lead(client, lead_payload()).json()
+    second = post_lead(client, lead_payload()).json()  # QuickBooks is back
+
+    assert first["quickbooks"] == "pending"
+    assert second == {**first, "status": "duplicate", "quickbooks": "synced"}
+
+
+def test_validation_errors_from_quickbooks_are_not_retried(db_path):
+    fake = FakeQuickBooks(failures=[QuickBooksError("400 bad request", 400)])
+    client = TestClient(create_app(db_path, SECRET, qb_client_factory=lambda: fake, sleep=no_wait))
+
+    assert post_lead(client, lead_payload()).json()["quickbooks"] == "pending"
+    assert fake.create_calls == 1
+
+
+def test_customer_created_but_id_not_saved_is_linked_not_duplicated(db_path, fake_qb):
+    """A previous attempt created the customer in QuickBooks but crashed before saving
+    its id. The next attempt gets 'duplicate name' and must link the existing one."""
+    client = TestClient(
+        create_app(db_path, SECRET, qb_client_factory=lambda: fake_qb, sleep=no_wait)
+    )
+    case_number = post_lead(client, lead_payload()).json()["case_number"]
+    conn = db.connect(db_path)
+    with conn:
+        conn.execute("UPDATE cases SET qb_customer_id = NULL")  # simulate the crash
+    conn.close()
+
+    again = post_lead(client, lead_payload()).json()
+
+    assert again["quickbooks"] == "synced"
+    assert len(fake_qb.customers) == 1
+    assert qb_id_of(db_path, case_number) == "100"
+
+
+def test_quickbooks_not_configured_keeps_the_case(db_path):
+    def no_tokens():
+        from pi_toolkit.quickbooks.oauth import ReauthorizationRequired
+
+        raise ReauthorizationRequired("no tokens")
+
+    client = TestClient(create_app(db_path, SECRET, qb_client_factory=no_tokens, sleep=no_wait))
+    response = post_lead(client, lead_payload())
+    assert response.status_code == 201
+    assert response.json()["quickbooks"] == "pending"

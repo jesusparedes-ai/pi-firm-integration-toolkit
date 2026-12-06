@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from pi_toolkit.intake.models import Lead
+from pi_toolkit.quickbooks.client import DuplicateCustomerError, QuickBooksClient
+from pi_toolkit.retry import retry
 from pi_toolkit.sol import california_sol
 
 
@@ -74,3 +76,50 @@ def create_case_from_lead(
             return IntakeResult(existing, created=False)
         raise
     return IntakeResult(case_number, created=True)
+
+
+def qb_display_name(client_name: str, case_number: str) -> str:
+    # QuickBooks DisplayName must be unique: adding the case number avoids clashes between
+    # two clients with the same name, and makes "create" safe to repeat.
+    return f"{client_name} ({case_number})"
+
+
+def sync_customer_to_quickbooks(
+    conn: sqlite3.Connection,
+    case_number: str,
+    qb: QuickBooksClient,
+    sleep=None,
+) -> str:
+    """Make sure the case has a QuickBooks customer; return its QuickBooks id.
+
+    Safe to call many times: does nothing if already linked, and links the existing
+    customer if a previous attempt created it but crashed before saving the id.
+    """
+    case = conn.execute(
+        "SELECT client_name, client_email, client_phone, qb_customer_id "
+        "FROM cases WHERE case_number = ?",
+        (case_number,),
+    ).fetchone()
+    if case["qb_customer_id"]:
+        return case["qb_customer_id"]
+
+    name = qb_display_name(case["client_name"], case_number)
+
+    def create_or_link() -> str:
+        try:
+            return qb.create_customer(name, email=case["client_email"], phone=case["client_phone"])[
+                "id"
+            ]
+        except DuplicateCustomerError:
+            existing = qb.find_customer_by_name(name)
+            if existing is None:
+                raise
+            return existing["id"]
+
+    kwargs = {"sleep": sleep} if sleep else {}
+    qb_id = retry(create_or_link, **kwargs)
+    with conn:
+        conn.execute(
+            "UPDATE cases SET qb_customer_id = ? WHERE case_number = ?", (qb_id, case_number)
+        )
+    return qb_id
