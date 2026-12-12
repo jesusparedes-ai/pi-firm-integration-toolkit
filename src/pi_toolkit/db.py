@@ -12,7 +12,9 @@ from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases (
-    id              INTEGER PRIMARY KEY,
+    -- AUTOINCREMENT: ids (and so case numbers) are never reused, even after the seed
+    -- deletes every case. A reused number would match an old QuickBooks customer.
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
     case_number     TEXT NOT NULL UNIQUE,          -- e.g. PI-2026-0001
     client_name     TEXT NOT NULL,
     client_email    TEXT,

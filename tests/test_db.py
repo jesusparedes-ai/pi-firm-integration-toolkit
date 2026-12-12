@@ -12,6 +12,8 @@ from pi_toolkit.db import (
     search_cases,
     upcoming_deadlines,
 )
+from pi_toolkit.intake.models import Lead
+from pi_toolkit.intake.service import create_case_from_lead
 from pi_toolkit.seed import seed
 from pi_toolkit.sol import california_sol
 
@@ -117,3 +119,27 @@ def test_california_sol(case_type, incident, expected):
 def test_unknown_case_type_raises():
     with pytest.raises(ValueError):
         california_sol("alien_abduction", date(2025, 1, 1))
+
+
+def test_case_numbers_are_never_reused_after_reseeding(conn):
+    # Case numbers end up in QuickBooks display names ("Ana Ruiz (PI-2026-0031)"). If a
+    # reseed handed out PI-2026-0031 again, a new client would be linked to an old
+    # QuickBooks customer.
+    def new_lead(lead_id: str):
+        lead = Lead(
+            lead_id=lead_id,
+            first_name="Ana",
+            last_name="Ruiz",
+            email="ana.ruiz@example.com",
+            case_type="auto_accident",
+            incident_date=TODAY - timedelta(days=10),
+        )
+        return create_case_from_lead(conn, lead, today=TODAY).case_number
+
+    first = new_lead("LD-A")
+    seed(conn, today=TODAY)  # deletes every case, including the one above
+    second = new_lead("LD-B")
+
+    assert first == "PI-2026-0031"
+    assert second != first
+    assert int(second[-4:]) > int(first[-4:])

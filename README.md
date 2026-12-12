@@ -52,7 +52,7 @@ git clone https://github.com/jesusparedes-ai/pi-firm-integration-toolkit.git
 cd pi-firm-integration-toolkit
 uv sync
 cp .env.example .env        # then fill in the values (see comments in the file)
-uv run pytest               # 102 tests, no network needed
+uv run pytest               # 103 tests, no network needed
 ```
 
 ### 1. Case database
@@ -123,7 +123,7 @@ src/pi_toolkit/
 └── intake/              # app.py (FastAPI), models.py, signature.py, service.py
 scripts/                 # qb_authorize, qb_demo, seed_db, send_test_lead
 skills/intake-triage/    # SKILL.md + example leads
-tests/                   # 102 tests
+tests/                   # 103 tests
 ```
 
 ## Design decisions
@@ -158,7 +158,7 @@ tests/                   # 102 tests
 
 ## Testing and CI
 
-- **102 tests** with pytest. QuickBooks, Intuit's token endpoint and Slack are simulated (`httpx.MockTransport`, fakes), so tests never touch the network or real credentials. An autouse fixture makes posting to the real Slack channel impossible from tests.
+- **103 tests** with pytest. QuickBooks, Intuit's token endpoint and Slack are simulated (`httpx.MockTransport`, fakes), so tests never touch the network or real credentials. An autouse fixture makes posting to the real Slack channel impossible from tests.
 - The MCP tests go through a real MCP client (in memory), so they exercise tool discovery, schemas and error reporting the way Claude sees them.
 - **GitHub Actions** runs `ruff check`, `ruff format --check` and the test suite on Python 3.11 and 3.12 on every push. `uv sync --locked` fails the build if `uv.lock` is out of date.
 
